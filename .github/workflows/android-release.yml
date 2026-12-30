@@ -3,6 +3,8 @@ name: Build Release APK
 on:
   push:
     branches: [main]
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -10,6 +12,7 @@ permissions:
 
 jobs:
   build:
+    if: github.event_name != 'release' || github.event.release.tag_name == 'native-node24.22.1-4136fd64d4-x86_64'
     strategy:
       fail-fast: false
       matrix:
@@ -59,8 +62,30 @@ jobs:
           path: toolchains/out/jniLibs/x86_64
           key: android-x64-r29-${{ hashFiles('native/*.sh', 'native/patches/**', 'native/engine-jni/**', 'native/dshnode/**') }}
 
-      - name: Build x86_64 native libraries
+      - name: Fetch verified ModelScope x86_64 libraries
+        id: modelscope
         if: matrix.abi == 'x86_64' && steps.native.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Only reuse this external build for the reviewed native source version.
+          if [[ "$(native/prebuilt.sh key)" == native-node24.22.1-dbb4e9da3a-x86_64 ]]; then
+            tag=native-node24.22.1-4136fd64d4-x86_64
+            archive="$tag.tar.gz"
+            if ! gh release view "$tag" --repo myriasta/DSH-Android >/dev/null; then
+              echo "No ModelScope release available, compiling from source."
+              exit 0
+            fi
+            gh release download "$tag" --repo myriasta/DSH-Android --pattern "$archive"
+            echo "648eb52ed97ad924ab25b3560b097675b5b2731b24a975264a2dc2ad8199509a  $archive" | sha256sum -c -
+            mkdir -p "$WORK/out/jniLibs"
+            tar -xzf "$archive" -C "$WORK/out/jniLibs"
+            (cd "$WORK/out/jniLibs" && sha256sum -c SHA256SUMS)
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build x86_64 native libraries
+        if: matrix.abi == 'x86_64' && steps.native.outputs.cache-hit != 'true' && steps.modelscope.outputs.ready != 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y clang-19 lld-19 llvm-19 ninja-build

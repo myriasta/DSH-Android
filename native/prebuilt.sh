@@ -73,7 +73,7 @@ fetch() {
   local tag; tag="$(key)"
   # The upstream arm64 release predates ABI selection. Only reuse it for
   # this exact source key so future JNI/Node changes cannot silently use stale libs.
-  if [[ "$GH_REPO" == jackwener/DSH-Android && "$tag" == native-node24.22.1-b525215784-arm64-v8a ]]; then
+  if [[ "$GH_REPO" == jackwener/DSH-Android && "$tag" == native-node24.22.1-dbb4e9da3a-arm64-v8a ]]; then
     tag=native-node24.22.1-c5b68634a6
   fi
   local dl="$WORK/tmp/fetch-$tag"; rm -rf "$dl"; mkdir -p "$dl"

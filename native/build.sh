@@ -149,8 +149,8 @@ stage_node() {
     fi
   fi
   ninja -C out/Release -j "$JOBS" libnode
-  local so; so="$(find out/Release -maxdepth 2 -name 'libnode.so*' -type f | head -1)"
-  [ -n "$so" ] || { echo "libnode.so not produced" >&2; exit 1; }
+  local so=out/Release/lib/libnode.so
+  [ -f "$so" ] || { echo "libnode.so not produced" >&2; exit 1; }
   mkdir -p "$OUT/../symbols/$ABI" && cp "$so" "$OUT/../symbols/$ABI/libnode.so"
   llvm-strip --strip-unneeded -o "$OUT/libnode.so" "$so"
   cp "$SYSROOT/usr/lib/$TRIPLE/libc++_shared.so" "$OUT/libc++_shared.so"
