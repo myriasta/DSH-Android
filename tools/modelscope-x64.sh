@@ -15,37 +15,70 @@ export WORK="$base/$(native/prebuilt.sh key)"
 export NDK="$base/android-ndk-r29"
 export CCACHE_DIR="$base/ccache" CCACHE_MAXSIZE=10G
 export CARGO_TARGET_DIR="$base/cargo-target"
-export PATH="/usr/lib/llvm-19/bin:$HOME/.cargo/bin:$PATH"
 export DEBIAN_FRONTEND=noninteractive
+
+# Leave the container's Ubuntu repositories (including internal Aliyun) intact.
+llvm_list=/etc/apt/sources.list.d/dsh-llvm.list
+llvm_url=https://mirrors.tuna.tsinghua.edu.cn/llvm-apt
+if [[ -f "$llvm_list" ]]; then
+  sed -i "s|https://apt.llvm.org/jammy/|$llvm_url/jammy/|g" "$llvm_list"
+fi
 if [[ ! -f "$base/apt-ready" ]]; then
   apt-get update
   apt-get install -y ca-certificates curl gnupg build-essential python3 git ninja-build patch xz-utils unzip ccache
   llvm_packages=(clang-19 llvm-19 lld-19)
-  # apt-cache show can succeed even when a package has no install candidate.
   if ! apt-get -s install "${llvm_packages[@]}" >/dev/null 2>&1; then
-    echo "Enabling the LLVM 19 repository for Ubuntu 22.04..."
-    curl -fsSL --retry 3 https://apt.llvm.org/llvm-snapshot.gpg.key -o "$base/llvm.asc"
-    gpg --show-keys --with-colons "$base/llvm.asc" | grep -F '6084F3CF814B57C1CF12EFD515CF4D18AF4F7421'
-    install -m644 "$base/llvm.asc" /usr/share/keyrings/dsh-llvm.asc
-    echo 'deb [signed-by=/usr/share/keyrings/dsh-llvm.asc] https://apt.llvm.org/jammy/ llvm-toolchain-jammy-19 main' > /etc/apt/sources.list.d/dsh-llvm.list
-    apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/dsh-llvm.list \
-      -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 \
-      -o APT::Update::Error-Mode=any update
+    key=/usr/share/keyrings/dsh-llvm.asc
+    if [[ ! -s "$key" ]]; then
+      for origin in "$llvm_url" https://apt.llvm.org; do
+        if curl -fsSL --connect-timeout 8 --max-time 30 "$origin/llvm-snapshot.gpg.key" -o "$base/llvm.asc" &&
+           gpg --show-keys --with-colons "$base/llvm.asc" | grep -F '6084F3CF814B57C1CF12EFD515CF4D18AF4F7421'; then
+          install -m644 "$base/llvm.asc" "$key"
+          break
+        fi
+      done
+      [[ -s "$key" ]] || { echo 'Cannot verify LLVM signing key' >&2; exit 1; }
+    fi
+    echo "deb [signed-by=$key] $llvm_url/jammy/ llvm-toolchain-jammy-19 main" > "$llvm_list"
+    apt-get -o Dir::Etc::sourcelist="$llvm_list" -o Dir::Etc::sourceparts=- \
+      -o APT::Get::List-Cleanup=0 -o APT::Update::Error-Mode=any update
   fi
-  apt-get install -y "${llvm_packages[@]}"
+  apt-get -o Acquire::Retries=3 -o Acquire::https::Timeout=30 install -y "${llvm_packages[@]}"
   touch "$base/apt-ready"
 fi
+
+# Use a project-local Cargo home so ~/.cargo/config.toml is never overwritten.
+export CARGO_HOME="$base/cargo"
+export PATH="/usr/lib/llvm-19/bin:$CARGO_HOME/bin:$HOME/.cargo/bin:$PATH"
+mkdir -p "$CARGO_HOME"
+cat > "$CARGO_HOME/config.toml" <<'TOML'
+[source.crates-io]
+replace-with = "rsproxy-sparse"
+[source.rsproxy-sparse]
+registry = "sparse+https://rsproxy.cn/index/"
+TOML
+export RUSTUP_TOOLCHAIN=stable
 if ! command -v rustup >/dev/null; then
-  curl -fsSL --retry 3 https://sh.rustup.rs -o "$base/rustup.sh"
-  sh "$base/rustup.sh" -y --profile minimal --no-modify-path
+  python3 tools/modelscope-download.py rustup
+  chmod +x "$base/rustup-init"
+  "$base/rustup-init" -y --profile minimal --default-toolchain none --no-modify-path
 fi
+install_rust() {
+  export RUSTUP_DIST_SERVER="$1" RUSTUP_UPDATE_ROOT="$1/rustup"
+  echo "Rust toolchain mirror: $1"
+  if ! rustup run stable rustc --version; then
+    rustup toolchain install stable --profile minimal --no-self-update || return 1
+  fi
+  rustup target add x86_64-linux-android --toolchain stable
+}
+install_rust https://mirrors.tuna.tsinghua.edu.cn/rustup || install_rust https://rsproxy.cn
+
 if [[ ! -f "$base/ndk-ready" ]]; then
-  archive="$base/android-ndk-r29-linux.zip"
-  curl -fL --retry 3 -o "$archive" https://dl.google.com/android/repository/android-ndk-r29-linux.zip
-  echo "87e2bb7e9be5d6a1c6cdf5ec40dd4e0c6d07c30b  $archive" | sha1sum -c -
-  unzip -qo "$archive" -d "$base"
+  python3 tools/modelscope-download.py ndk
+  unzip -qo "$base/android-ndk-r29-linux.zip" -d "$base"
   touch "$base/ndk-ready"
 fi
+python3 tools/modelscope-download.py native
 native/build-x86_64.sh
 archive="$(native/prebuilt.sh package)"
 cp "$archive" "$dest/"
