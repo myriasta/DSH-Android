@@ -127,14 +127,26 @@ stage_node() {
   fi
   target_env
   cd "$NODE_SRC"
+  local openssl_flags=()
+  # The existing Android OpenSSL GYP patch only handles arm64.
+  if [ "$ABI" = x86_64 ]; then
+    openssl_flags+=(--openssl-no-asm)
+  fi
   if [ ! -f out/Release/build.ninja ] || [ "${RECONFIGURE:-0}" = 1 ]; then
     LDFLAGS="-Wl,-z,max-page-size=16384" GYP_DEFINES="host_os=linux" ./configure \
-      --shared \
+      --shared "${openssl_flags[@]}" \
       --dest-os=android --dest-cpu="$NODE_ARCH" --cross-compiling \
       --without-npm --without-corepack \
       --with-intl=small-icu \
       --without-node-snapshot \
       --ninja
+  fi
+  if [ "$ABI" = x86_64 ]; then
+    ninja -C out/Release -t targets all > "$TMPDIR/node-targets.txt"
+    if grep -F 'obj/deps/openssl/openssl/crypto/bn/asm/openssl.x86_64-gcc.o:' "$TMPDIR/node-targets.txt"; then
+      echo "::error::Android x64 OpenSSL assembly is still enabled. Reconfigure with RECONFIGURE=1." >&2
+      exit 1
+    fi
   fi
   ninja -C out/Release -j "$JOBS" libnode
   local so; so="$(find out/Release -maxdepth 2 -name 'libnode.so*' -type f | head -1)"
