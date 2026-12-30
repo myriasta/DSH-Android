@@ -20,14 +20,19 @@ export DEBIAN_FRONTEND=noninteractive
 if [[ ! -f "$base/apt-ready" ]]; then
   apt-get update
   apt-get install -y ca-certificates curl gnupg build-essential python3 git ninja-build patch xz-utils unzip ccache
-  if ! apt-cache show clang-19 >/dev/null 2>&1; then
+  llvm_packages=(clang-19 llvm-19 lld-19)
+  # apt-cache show can succeed even when a package has no install candidate.
+  if ! apt-get -s install "${llvm_packages[@]}" >/dev/null 2>&1; then
+    echo "Enabling the LLVM 19 repository for Ubuntu 22.04..."
     curl -fsSL --retry 3 https://apt.llvm.org/llvm-snapshot.gpg.key -o "$base/llvm.asc"
     gpg --show-keys --with-colons "$base/llvm.asc" | grep -F '6084F3CF814B57C1CF12EFD515CF4D18AF4F7421'
     install -m644 "$base/llvm.asc" /usr/share/keyrings/dsh-llvm.asc
     echo 'deb [signed-by=/usr/share/keyrings/dsh-llvm.asc] https://apt.llvm.org/jammy/ llvm-toolchain-jammy-19 main' > /etc/apt/sources.list.d/dsh-llvm.list
-    apt-get update
+    apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/dsh-llvm.list \
+      -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 \
+      -o APT::Update::Error-Mode=any update
   fi
-  apt-get install -y clang-19 llvm-19 lld-19
+  apt-get install -y "${llvm_packages[@]}"
   touch "$base/apt-ready"
 fi
 if ! command -v rustup >/dev/null; then
