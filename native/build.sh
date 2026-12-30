@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# DSH-Android native layer: libnode.so + libdshengine.so + libdshnode.so + Node addons for android arm64.
+# DSH-Android native layer: libnode.so + libdshengine.so + libdshnode.so + Node addons for Android arm64-v8a or x86_64.
 #
 # Usage:  native/build.sh [stage...]
 #   stages: toolchain node headers engine launcher addons check   (default: all, in that order)
@@ -7,7 +7,7 @@
 # Environment (all optional except NDK when not at the default location):
 #   NDK        Android NDK r29 root               (default: $WORK/android-ndk-r29)
 #   WORK       scratch dir for sources/builds      (default: <repo>/../toolchains)
-#   OUT        output dir                          (default: $WORK/out/arm64-v8a)
+#   OUT        output dir                          (default: $WORK/out/$ABI)
 #   API        Android min API level               (default: 29)
 #   JOBS       parallel jobs                       (default: nproc)
 #   HOST_CC / HOST_CXX   host compilers            (default: clang / clang++)
@@ -21,12 +21,17 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/.." && pwd)"
 WORK="${WORK:-$(cd "$REPO/.." && pwd)/toolchains}"
 NDK="${NDK:-$WORK/android-ndk-r29}"
-OUT="${OUT:-$WORK/out/arm64-v8a}"
+ABI="${ABI:-arm64-v8a}"
+case "$ABI" in
+  arm64-v8a) TRIPLE=aarch64-linux-android; NODE_ARCH=arm64; MACHINE=AArch64 ;;
+  x86_64) TRIPLE=x86_64-linux-android; NODE_ARCH=x64; MACHINE='X86-64' ;;
+  *) echo "Unsupported ABI: $ABI" >&2; exit 1 ;;
+esac
+OUT="${OUT:-$WORK/out/$ABI}"
 API="${API:-29}"
 JOBS="${JOBS:-$(nproc)}"
 HOST_CC="${HOST_CC:-clang}"
 HOST_CXX="${HOST_CXX:-clang++}"
-TRIPLE="aarch64-linux-android"
 
 NODE_VERSION=24.22.1
 NODE_SHA256=4f5379796280cdaeb0c2f358fd04b6a16cc4fb7dfa83b5a8c91a9d963b435231
@@ -37,13 +42,15 @@ NODE_ADDON_SYSTEM_VERSION=0.1.2
 # node-addon-require-builtin is no longer built: the engine runs with --expose-internals
 # (js/patches/02-require-builtin-expose-internals.patch), so no runtime-probing addon ships.
 
-SRC="$WORK/src"
+# Keep generated Ninja files and compiler wrappers separate for each target.
+BUILD="$WORK/build-$ABI"
+SRC="$BUILD/src"
 NODE_SRC="$SRC/node-v$NODE_VERSION"
-TC="$WORK/android-tc"                 # generated compiler wrappers + resource dir
-HEADERS="$OUT/../node-headers"         # include/node from our libnode build (not shipped)
-ADDON_BUILD="$WORK/addon-build"
+TC="$BUILD/android-tc"                 # generated compiler wrappers + resource dir
+HEADERS="$BUILD/node-headers"         # include/node from our libnode build (not shipped)
+ADDON_BUILD="$BUILD/addon-build"
 
-export TMPDIR="${TMPDIR:-$WORK/tmp}"
+export TMPDIR="${TMPDIR:-$BUILD/tmp}"
 mkdir -p "$TMPDIR" "$SRC" "$OUT"
 
 NDK_LLVM="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
@@ -121,9 +128,9 @@ stage_node() {
   target_env
   cd "$NODE_SRC"
   if [ ! -f out/Release/build.ninja ] || [ "${RECONFIGURE:-0}" = 1 ]; then
-    GYP_DEFINES="host_os=linux" ./configure \
+    LDFLAGS="-Wl,-z,max-page-size=16384" GYP_DEFINES="host_os=linux" ./configure \
       --shared \
-      --dest-os=android --dest-cpu=arm64 --cross-compiling \
+      --dest-os=android --dest-cpu="$NODE_ARCH" --cross-compiling \
       --without-npm --without-corepack \
       --with-intl=small-icu \
       --without-node-snapshot \
@@ -132,7 +139,7 @@ stage_node() {
   ninja -C out/Release -j "$JOBS" libnode
   local so; so="$(find out/Release -maxdepth 2 -name 'libnode.so*' -type f | head -1)"
   [ -n "$so" ] || { echo "libnode.so not produced" >&2; exit 1; }
-  mkdir -p "$OUT/../symbols" && cp "$so" "$OUT/../symbols/libnode.so"
+  mkdir -p "$OUT/../symbols/$ABI" && cp "$so" "$OUT/../symbols/$ABI/libnode.so"
   llvm-strip --strip-unneeded -o "$OUT/libnode.so" "$so"
   cp "$SYSROOT/usr/lib/$TRIPLE/libc++_shared.so" "$OUT/libc++_shared.so"
   ls -l "$OUT/libnode.so"
@@ -218,7 +225,7 @@ stage_addons() {
 
   # --- @deepseek-ai/node-addon-system: flock binding only (src/flock.c, N-API 8) ---
   local sys="$ADDON_BUILD/node-addon-system-$NODE_ADDON_SYSTEM_VERSION"
-  local sysdir="$NM/@deepseek-ai/node-addon-system-android-arm64"
+  local sysdir="$NM/@deepseek-ai/node-addon-system-android-$NODE_ARCH"
   npm_fetch @deepseek-ai/node-addon-system "$NODE_ADDON_SYSTEM_VERSION" "$sys"
   mkdir -p "$sysdir/bin/musl"
   "$TC/bin/target-cc" -shared -fPIC -O2 -std=c11 -fvisibility=hidden "${warn[@]}" \
@@ -228,11 +235,11 @@ stage_addons() {
     -o "$sysdir/bin/musl/system.node"
   cat > "$sysdir/package.json" <<JSON
 {
-  "name": "@deepseek-ai/node-addon-system-android-arm64",
+  "name": "@deepseek-ai/node-addon-system-android-$NODE_ARCH",
   "version": "$NODE_ADDON_SYSTEM_VERSION",
-  "description": "DSH-Android build of the node-addon-system flock binding (bionic, android-arm64)",
+  "description": "DSH-Android build of the node-addon-system flock binding (bionic, android-$NODE_ARCH)",
   "os": ["android"],
-  "cpu": ["arm64"],
+  "cpu": ["$NODE_ARCH"],
   "license": "BSD-3-Clause"
 }
 JSON
@@ -249,7 +256,7 @@ stage_check() {
   local allowed='^(libnode\.so|libc\+\+_shared\.so|libc\.so|libm\.so|libdl\.so|liblog\.so|libandroid\.so|libz\.so)$'
   while IFS= read -r f; do
     echo "--- ${f#$OUT/}  ($(stat -c %s "$f") bytes)"
-    llvm-readelf -h "$f" | grep -q 'Machine:.*AArch64' || { echo "  NOT AArch64"; bad=1; }
+    llvm-readelf -h "$f" | grep -q "Machine:.*$MACHINE" || { echo "  NOT $ABI"; bad=1; }
     if [ "$(basename "$f")" = libdshnode.so ]; then
       # The launcher is an executable: PIE, bionic's linker, RUNPATH $ORIGIN, main().
       llvm-readelf -l "$f" | grep -q '/system/bin/linker64' || { echo "  launcher has no /system/bin/linker64 interpreter"; bad=1; }

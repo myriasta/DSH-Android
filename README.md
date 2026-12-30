@@ -10,7 +10,7 @@
 
 [![Release](https://img.shields.io/github/v/release/jackwener/DSH-Android?style=flat-square&color=4D6BFE&label=release)](../../releases/latest)
 ![Android](https://img.shields.io/badge/Android-10%2B-34A853?style=flat-square&logo=android&logoColor=white)
-![ABI](https://img.shields.io/badge/ABI-arm64--v8a-555?style=flat-square)
+![ABI](https://img.shields.io/badge/ABI-arm64--v8a%20%7C%20x86__64-555?style=flat-square)
 ![Engine](https://img.shields.io/badge/engine-dsh%200.2.2%20%C2%B7%20Node%2024-4D6BFE?style=flat-square)
 ![Root](https://img.shields.io/badge/root-不需要-34A853?style=flat-square)
 ![License](https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square)
@@ -35,7 +35,7 @@
 
 ## 快速开始
 
-1. 从 [Releases](../../releases/latest) 下载 APK 并安装（arm64，Android 10 及以上）。
+1. 在 [Actions](../../actions/workflows/android-release.yml) 打开构建记录，从 Artifacts 下载并解压对应架构的 APK。ARM64 手机选 `arm64`，x86_64 安卓模拟器选 `x64`（Android 10 及以上）。
 2. 登录 DeepSeek 账号，或者填入 [API key](https://platform.deepseek.com/api_keys)；也可以在 设置 → 模型服务 里添加其他服务商。
 3. 直接说要做什么，比如“列出下载目录里最大的 5 个文件”。用到某项权限时，App 会再引导你开启。
 4. 可选：在 设置 → 手机权限 里一键安装 Shizuku，并在 Shizuku 里打开“开机启动（无线调试）”；装不上 Shizuku 的手机（Android 11+）可以用同一页的「直接 ADB 授权」，用无线调试配对码配对一次即可。
@@ -91,14 +91,14 @@ flowchart LR
 
 ## 系统要求
 
-Android 10 及以上，arm64-v8a；安装包约 110 MB，建议预留 500 MB 可用空间；需要能访问 DeepSeek API。
+Android 10 及以上，arm64-v8a 或 x86_64；ARM64 安装包约 110 MB，建议预留 500 MB 可用空间；需要能访问 DeepSeek API。
 
 ## 安装失败怎么办
 
 - **提示“安装包没有签名文件”或“未签名”**：v0.3.5 起安装包同时带 v1、v2、v3 三种签名，请换用 v0.3.5 及以后的版本。之前的版本只有 v2 签名，部分国内手机的安装器、文件管理器和应用商店不认。
 - **“解析失败”“解析包出现问题”**：多半是安装包没下完整，或者经过微信、QQ 转发后被改了名（比如变成 `.apk.1`）。从 Releases 重新下载，核对 SHA-256 与发布说明一致后再装。
 - **“与已安装应用签名不一致”**：手机上装的是自己编译的或别处来的版本，签名和正式版不同。先卸载再装（会清除 App 数据）。
-- **“不兼容”“与设备不兼容”**：本 App 只支持 Android 10 及以上的 arm64-v8a 手机。
+- **“不兼容”“与设备不兼容”**：请确认 Android 版本至少为 10，且 APK 架构与设备匹配。
 - **提示“已屏蔽有害应用”**：见下一节。
 
 ## 安装时提示“已屏蔽有害应用”
@@ -124,6 +124,8 @@ DSH-Android 不在 Google Play 上分发，又用到了无障碍、通知读取�
 <summary><b>从源码构建</b></summary>
 
 需要 JDK 21、Android SDK（compileSdk 37.2）、NDK r29。在 arm64 Linux 主机上构建时，需要额外传入 `-Pandroid.aapt2FromMavenOverride=<arm64 版 aapt2 的路径>`。
+
+以 ARM64 为例。x86_64 构建见 [原生构建说明](native/README.md)。
 
 ```bash
 # 1. 原生库（libnode 等）：下载预编译产物并校验哈希，不用自己编 Node

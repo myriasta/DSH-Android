@@ -10,8 +10,17 @@ permissions:
 
 jobs:
   build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            label: arm64
+          - abi: x86_64
+            label: x64
     runs-on: ubuntu-24.04
     env:
+      ABI: ${{ matrix.abi }}
       WORK: ${{ github.workspace }}/toolchains
 
     steps:
@@ -36,10 +45,35 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
             'platforms;android-37.2' 'build-tools;36.0.0'
 
-      - name: Fetch prebuilt native libraries
+      - name: Fetch ARM64 native libraries
+        if: matrix.abi == 'arm64-v8a'
         env:
           GH_TOKEN: ${{ github.token }}
         run: native/prebuilt.sh fetch
+
+      - name: Restore x86_64 native libraries
+        if: matrix.abi == 'x86_64'
+        id: native
+        uses: actions/cache/restore@v4
+        with:
+          path: toolchains/out/jniLibs/x86_64
+          key: android-x64-r29-${{ hashFiles('native/*.sh', 'native/patches/**', 'native/engine-jni/**', 'native/dshnode/**') }}
+
+      - name: Build x86_64 native libraries
+        if: matrix.abi == 'x86_64' && steps.native.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-19 lld-19 llvm-19 ninja-build
+          export PATH="/usr/lib/llvm-19/bin:$PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'ndk;29.0.14206865'
+          NDK="$ANDROID_HOME/ndk/29.0.14206865" native/build-x86_64.sh
+
+      - name: Cache x86_64 native libraries
+        if: matrix.abi == 'x86_64' && steps.native.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: toolchains/out/jniLibs/x86_64
+          key: ${{ steps.native.outputs.cache-primary-key }}
 
       - name: Build JS engine bundle
         env:
@@ -49,12 +83,18 @@ jobs:
       - name: Assemble release APK
         run: |
           ./gradlew --no-daemon :app:assembleRelease \
+            -Pdsh.abi="$ABI" \
             -Pdsh.nativeOut="$WORK/out/jniLibs" \
             -Pdsh.engineOut="$WORK/out/engine"
+
+      - name: Verify and name APK
+        run: |
+          python3 native/check-apk.py "$ABI" app/build/outputs/apk/release/*.apk
+          mv app/build/outputs/apk/release/*.apk "DSH-Android-release-$ABI.apk"
 
       - name: Upload release APK
         uses: actions/upload-artifact@v6
         with:
-          name: DSH-Android-release-arm64
-          path: app/build/outputs/apk/release/*.apk
+          name: DSH-Android-release-${{ matrix.label }}
+          path: DSH-Android-release-${{ matrix.abi }}.apk
           if-no-files-found: error

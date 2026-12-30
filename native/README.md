@@ -1,4 +1,23 @@
-# native/ — Node for Android arm64
+# native/ — Node for Android arm64-v8a and x86_64
+
+## x86_64 on Linux x64
+
+Install the host tools listed below, Rust via rustup, and NDK r29. From the repository root:
+
+```sh
+export WORK="$PWD/toolchains" NDK="$ANDROID_HOME/ndk/29.0.14206865"
+native/build-x86_64.sh
+OUT_DIR="$WORK/out/engine" js/build-engine.sh
+./gradlew :app:assembleRelease -Pdsh.abi=x86_64 -Pdsh.nativeOut="$WORK/out/jniLibs" -Pdsh.engineOut="$WORK/out/engine"
+python3 native/check-apk.py x86_64 app/build/outputs/apk/release/*.apk
+```
+
+The x64 Actions job caches only staged libraries. A cold build compiles Node and
+ripgrep from source. The independent ARM64 job downloads the matching upstream
+archive. Gradle defaults to arm64-v8a. The upstream archive mapping in prebuilt.sh
+is scoped to the current native input hash. Recheck it when changing native inputs.
+
+## ARM64 defaults
 
 Builds what the `:engine` process loads:
 
@@ -62,9 +81,9 @@ Avoid global configure changes: a global define rebuilds all of V8. Prefer targe
 
 Stages:
 
-1. **toolchain**: writes `$WORK/android-tc/bin/target-{cc,cxx}` wrappers.
+1. **toolchain**: writes `$WORK/build-$ABI/android-tc/bin/target-{cc,cxx}` wrappers.
 2. **node**: downloads and sha256-checks `node-v24.22.1.tar.xz`, applies `patches/node/*.patch`, builds the `libnode`
-   ninja target, strips it into `$OUT/libnode.so` (unstripped copy in `$WORK/out/symbols/`), copies `libc++_shared.so`.
+   ninja target, strips it into `$OUT/libnode.so` (unstripped copy in `$WORK/out/symbols/$ABI/`), copies `libc++_shared.so`.
 3. **headers**: `tools/install.py --headers-only` into `$WORK/out/node-headers/include/node` (this build's headers and
    `config.gypi`, used by the JNI wrapper and addons).
 4. **engine**: `engine-jni/dshengine.cc` → `$OUT/libdshengine.so`.
